@@ -1960,6 +1960,120 @@ var _ = Describe("Component build controller", func() {
 			Expect((*repository.Spec.Incomings)[0].Params).To(Equal([]string{"source_url"}))
 		})
 
+		It("should keep build request annotation when PaC incoming webhook returns HTTP 503", func() {
+			mergeUrl := "merge-url"
+
+			EnsurePaCMergeRequestFunc = func(repoUrl string, d *gp.MergeRequestData) (string, error) {
+				return mergeUrl, nil
+			}
+
+			createComponentAndProcessBuildRequest(componentConfig{
+				componentKey: resourcePacTriggerKey,
+				annotations:  defaultPipelineAnnotations,
+			}, BuildRequestConfigurePaCAnnotationValue)
+			waitPaCFinalizerOnComponent(resourcePacTriggerKey)
+			expectPacBuildStatus(resourcePacTriggerKey, "enabled", 0, "", mergeUrl)
+
+			repository := waitPaCRepositoryCreated(resourcePacTriggerKey)
+			component := getComponent(resourcePacTriggerKey)
+
+			pacWebhookRoute := &routev1.Route{}
+			Expect(k8sClient.Get(ctx, pacRouteKey, pacWebhookRoute)).To(Succeed())
+			webhookTargetUrl := "https://" + pacWebhookRoute.Spec.Host
+			pipelineRunName := component.Name + pipelineRunOnPushSuffix
+
+			client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+			gock.InterceptClient(client)
+
+			getHttpClientMocked := func() *http.Client {
+				return client
+			}
+			GetHttpClientFunction = getHttpClientMocked
+
+			defer gock.Off()
+
+			incomingSecretName := fmt.Sprintf("%s%s", repository.Name, pacIncomingSecretNameSuffix)
+			incomingSecretResourceKey := types.NamespacedName{Namespace: component.Namespace, Name: incomingSecretName}
+			waitSecretCreated(incomingSecretResourceKey)
+			defer deleteSecret(incomingSecretResourceKey)
+
+			incomingSecret := corev1.Secret{}
+			Expect(k8sClient.Get(ctx, incomingSecretResourceKey, &incomingSecret)).To(Succeed())
+			secretValue := string(incomingSecret.Data[pacIncomingSecretKey][:])
+
+			req := gock.New(webhookTargetUrl).
+				BodyString("").
+				Post("/incoming").
+				MatchParam("secret", secretValue).
+				MatchParam("repository", component.Name).
+				MatchParam("branch", "main").
+				MatchParam("pipelinerun", pipelineRunName)
+			req.Reply(503).JSON(map[string]string{})
+
+			setComponentBuildRequest(resourcePacTriggerKey, BuildRequestTriggerPaCBuildAnnotationValue)
+
+			// The build request annotation should stay because the transient error
+			// causes controller-runtime to requeue rather than clearing the annotation
+			waitComponentAnnotationExists(resourcePacTriggerKey, BuildRequestAnnotationName)
+		})
+
+		It("should keep build request annotation when PaC incoming webhook returns HTTP 504", func() {
+			mergeUrl := "merge-url"
+
+			EnsurePaCMergeRequestFunc = func(repoUrl string, d *gp.MergeRequestData) (string, error) {
+				return mergeUrl, nil
+			}
+
+			createComponentAndProcessBuildRequest(componentConfig{
+				componentKey: resourcePacTriggerKey,
+				annotations:  defaultPipelineAnnotations,
+			}, BuildRequestConfigurePaCAnnotationValue)
+			waitPaCFinalizerOnComponent(resourcePacTriggerKey)
+			expectPacBuildStatus(resourcePacTriggerKey, "enabled", 0, "", mergeUrl)
+
+			repository := waitPaCRepositoryCreated(resourcePacTriggerKey)
+			component := getComponent(resourcePacTriggerKey)
+
+			pacWebhookRoute := &routev1.Route{}
+			Expect(k8sClient.Get(ctx, pacRouteKey, pacWebhookRoute)).To(Succeed())
+			webhookTargetUrl := "https://" + pacWebhookRoute.Spec.Host
+			pipelineRunName := component.Name + pipelineRunOnPushSuffix
+
+			client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+			gock.InterceptClient(client)
+
+			getHttpClientMocked := func() *http.Client {
+				return client
+			}
+			GetHttpClientFunction = getHttpClientMocked
+
+			defer gock.Off()
+
+			incomingSecretName := fmt.Sprintf("%s%s", repository.Name, pacIncomingSecretNameSuffix)
+			incomingSecretResourceKey := types.NamespacedName{Namespace: component.Namespace, Name: incomingSecretName}
+			waitSecretCreated(incomingSecretResourceKey)
+			defer deleteSecret(incomingSecretResourceKey)
+
+			incomingSecret := corev1.Secret{}
+			Expect(k8sClient.Get(ctx, incomingSecretResourceKey, &incomingSecret)).To(Succeed())
+			secretValue := string(incomingSecret.Data[pacIncomingSecretKey][:])
+
+			req := gock.New(webhookTargetUrl).
+				BodyString("").
+				Post("/incoming").
+				MatchParam("secret", secretValue).
+				MatchParam("repository", component.Name).
+				MatchParam("branch", "main").
+				MatchParam("pipelinerun", pipelineRunName)
+			req.Reply(504).JSON(map[string]string{})
+
+			setComponentBuildRequest(resourcePacTriggerKey, BuildRequestTriggerPaCBuildAnnotationValue)
+
+			// The build request annotation should stay because the transient error
+			// causes controller-runtime to requeue rather than clearing the annotation
+			waitComponentAnnotationExists(resourcePacTriggerKey, BuildRequestAnnotationName)
+		})
+
 		It("should successfully trigger builds for 2 components with different branches in the same repo", func() {
 			mergeUrl := "merge-url"
 

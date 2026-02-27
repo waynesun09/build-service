@@ -305,14 +305,15 @@ func (r *ComponentBuildReconciler) TriggerPaCBuild(ctx context.Context, componen
 
 	if err != nil {
 		log.Error(err, "error from incoming webhook trigger POST")
-		return false, nil
+		return false, boerrors.NewBuildOpError(boerrors.ETransientError,
+			fmt.Errorf("failed to POST to PaC incoming endpoint: %w", err))
 	}
 
 	if resp.StatusCode != 200 && resp.StatusCode != 202 {
-		// ignore 503 and 504 for now, until PAC fixes issue https://issues.redhat.com/browse/SRVKP-4352
 		log.Info(fmt.Sprintf("PaC incoming endpoint %s returned HTTP %d", triggerURL, resp.StatusCode))
 		if resp.StatusCode == 503 || resp.StatusCode == 504 {
-			return false, nil
+			return false, boerrors.NewBuildOpError(boerrors.ETransientError,
+				fmt.Errorf("PaC incoming endpoint %s returned transient HTTP %d", triggerURL, resp.StatusCode))
 		}
 		return false, fmt.Errorf("PaC incoming endpoint returned HTTP %d", resp.StatusCode)
 	}
